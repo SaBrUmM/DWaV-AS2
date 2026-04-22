@@ -100,10 +100,3 @@ FLASK_URL=http://localhost:5000/packet python sender.py
 - `docker-compose.yml` — orchestrates both; sender waits for Flask health-check before starting
 
 ---
-
-## Submission checklist
-- [ ] `sender.py` reads CSV and sends packets with correct time intervals
-- [ ] Flask server receives, stores, and re-serves packets
-- [ ] Globe visualisation runs in browser with at least 2 interactive features (drag rotation + tooltip)
-- [ ] All three parts wrapped in Docker and started with `docker compose up --build`
-- [ ] Submit as a `.zip` of the entire `traffic_project/` folder (include the CSV)
