@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Traffic Visualisation</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #050a14; color: #cdd6f4; font-family: 'Segoe UI', sans-serif; overflow: hidden; }
+    #app { display: flex; width: 100vw; height: 100vh; }
+    #globe-container { flex: 1; position: relative; cursor: grab; }
+    #globe-container:active { cursor: grabbing; }
+    canvas { display: block; }
+
+    #sidebar {
+      width: 300px; background: rgba(10,20,40,0.95);
+      border-left: 1px solid #1e3a5f;
+      display: flex; flex-direction: column;
+      padding: 16px; overflow-y: auto; gap: 14px;
+    }
+    h1 { font-size: 1.05rem; color: #89b4fa; letter-spacing: 1px; text-transform: uppercase; }
+    h2 { font-size: 0.72rem; color: #6c7086; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px; }
+    .stat-row { display: flex; gap: 8px; }
+    .stat-box {
+      background: #0d1f3c; border: 1px solid #1e3a5f;
+      border-radius: 8px; padding: 10px 14px; flex: 1; text-align: center;
+    }
+    .stat-num { font-size: 1.6rem; font-weight: bold; color: #cba6f7; }
+    .stat-box.danger .stat-num { color: #f38ba8; }
+    .stat-label { font-size: 0.62rem; color: #6c7086; margin-top: 2px; }
+    .section { background: #0d1f3c; border: 1px solid #1e3a5f; border-radius: 8px; padding: 12px; }
+
+    /* Toggle switch */
+    .toggle-row { display: flex; align-items: center; justify-content: space-between; font-size: 0.78rem; }
+    .toggle-switch { position: relative; width: 42px; height: 23px; cursor: pointer; flex-shrink: 0; }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
+    .toggle-track { position: absolute; inset: 0; background: #1e3a5f; border-radius: 23px; transition: background .25s; }
+    .toggle-switch input:checked + .toggle-track { background: #00ccff; }
+    .toggle-thumb { position: absolute; top: 3px; left: 3px; width: 17px; height: 17px; background: #fff; border-radius: 50%; transition: left .25s; pointer-events: none; }
+    .toggle-switch input:checked ~ .toggle-thumb { left: 22px; }
+    #evap-hint { font-size: 0.67rem; color: #6c7086; margin-top: 6px; }
+
+    /* Filter checkboxes */
+    .filter-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .filter-item {
+      display: flex; align-items: center; gap: 7px;
+      font-size: 0.78rem; cursor: pointer; user-select: none;
+      padding: 5px 12px; border-radius: 6px;
+      border: 1px solid #1e3a5f; transition: all .2s; flex: 1; justify-content: center;
+    }
+    .filter-item:hover { border-color: #4a7abf; }
+    .filter-item.off { opacity: 0.38; }
+    .filter-dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+    .filter-dot.normal { background: #00ccff; }
+    .filter-dot.sus { background: #ff3355; }
+    .check { font-size: 0.65rem; }
+    .filter-item.on .check { color: #a6e3a1; }
+    .filter-item.off .check { color: transparent; }
+
+    /* Chart */
+    #chart-canvas { width: 100%; height: 80px; }
+
+    /* Top list */
+    #top-list { list-style: none; }
+    #top-list li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid #1e3a5f33; font-size: 0.76rem; }
+    #top-list li:last-child { border-bottom: none; }
+    .loc-count { color: #89b4fa; font-weight: bold; }
+
+    /* Log */
+    #packet-log { list-style: none; max-height: 150px; overflow-y: auto; font-size: 0.72rem; }
+    #packet-log li { padding: 3px 0; border-bottom: 1px solid #1e3a5f22; display: flex; gap: 6px; align-items: center; }
+    .badge { padding: 1px 6px; border-radius: 4px; font-size: 0.62rem; font-weight: bold; }
+    .badge.ok  { background: #0a2233; color: #00ccff; }
+    .badge.sus { background: #3b0f1a; color: #ff3355; }
+
+    /* Click popup */
+    #popup {
+      position: absolute; background: rgba(6,14,28,0.97);
+      border: 1px solid #00ccff; border-radius: 10px;
+      padding: 12px 16px; display: none; z-index: 20;
+      min-width: 230px; box-shadow: 0 0 20px rgba(0,200,255,0.15);
+      pointer-events: auto;
+    }
+    .popup-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .popup-ip { font-size: 0.95rem; font-weight: bold; }
+    .popup-close { cursor: pointer; color: #6c7086; font-size: 1.1rem; line-height: 1; padding: 0 3px; }
+    .popup-close:hover { color: #cdd6f4; }
+    .popup-row { font-size: 0.75rem; line-height: 1.9; color: #99aabb; }
+    .popup-status { margin-top: 6px; padding: 3px 10px; border-radius: 5px; display: inline-block; font-size: 0.75rem; font-weight: bold; }
+
+    #status { font-size: 0.68rem; color: #6c7086; }
+    #conn-status { color: #a6e3a1; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="globe-container">
+    <div id="popup">
+      <div class="popup-header">
+        <span class="popup-ip" id="popup-ip"></span>
+        <span class="popup-close" onclick="closePopup()">✕</span>
+      </div>
+      <div class="popup-row" id="popup-body"></div>
+    </div>
+  </div>
+
+  <div id="sidebar">
+    <div>
+      <h1>🌐 Traffic Monitor</h1>
+      <div id="status">Status: <span id="conn-status">Connecting…</span></div>
+    </div>
+
+    <div class="stat-row">
+      <div class="stat-box">
+        <div class="stat-num" id="total-count">0</div>
+        <div class="stat-label">Total Packets</div>
+      </div>
+      <div class="stat-box danger">
+        <div class="stat-num" id="sus-count">0</div>
+        <div class="stat-label">Suspicious</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Visibility Mode</h2>
+      <div class="toggle-row">
+        <span>Recent only (10s)</span>
+        <label class="toggle-switch">
+          <input type="checkbox" id="evap-toggle">
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+      </div>
+      <div id="evap-hint">Off — all packets are visible</div>
+    </div>
+
+    <div class="section">
+      <h2>Filter / Legend</h2>
+      <div class="filter-row">
+        <div class="filter-item on" id="filter-normal" onclick="toggleFilter('normal')">
+          <div class="filter-dot normal"></div>
+          <span>Normal</span>
+          <span class="check">✔</span>
+        </div>
+        <div class="filter-item on" id="filter-sus" onclick="toggleFilter('sus')">
+          <div class="filter-dot sus"></div>
+          <span>Suspicious</span>
+          <span class="check">✔</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Activity Timeline</h2>
+      <canvas id="chart-canvas"></canvas>
+    </div>
+
+    <div class="section">
+      <h2>Top Locations (lat,lon)</h2>
+      <ul id="top-list"><li><span style="color:#6c7086">Waiting…</span></li></ul>
+    </div>
+
+    <div class="section">
+      <h2>Recent Packets</h2>
+      <ul id="packet-log"></ul>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ══════════════════════════════
+//  STATE
+// ══════════════════════════════
+let evapOn     = false;
+let showNormal = true;
+let showSus    = true;
+
+const EVAP_TOTAL     = 10000; // 10s total lifetime
+const EVAP_FADE_AFTER = 5000; // start fading at 5s
+
+// ══════════════════════════════
+//  THREE.JS
+// ══════════════════════════════
+const container = document.getElementById('globe-container');
+const W = () => container.clientWidth;
+const H = () => container.clientHeight;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(W(), H());
+container.appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, W() / H(), 0.1, 1000);
+camera.position.z = 2.5;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+sun.position.set(5, 3, 5);
+scene.add(sun);
+
+const RADIUS = 1.0;
+const globeGroup = new THREE.Group();
+scene.add(globeGroup);
+
+// Globe
+const globeGeo  = new THREE.SphereGeometry(RADIUS, 64, 64);
+const globeMat  = new THREE.MeshPhongMaterial({ color: 0x1a3a6e, shininess: 8 });
+const globeMesh = new THREE.Mesh(globeGeo, globeMat);
+globeGroup.add(globeMesh);
+
+// Load texture (no atmosphere sphere — was causing occlusion)
+new THREE.TextureLoader().load(
+  'https://unpkg.com/three-globe/example/img/earth-dark.jpg',
+  tex => {
+    globeMesh.material.map = tex;
+    globeMesh.material.color.set(0xffffff);
+    globeMesh.material.needsUpdate = true;
+  }
+);
+
+// Lat/lon → 3D (in globeGroup local space)
+function ll2v(lat, lon, r) {
+  r = (r === undefined) ? RADIUS + 0.025 : r;
+  const phi   = (90 - lat) * Math.PI / 180;
+  const theta = (lon + 180) * Math.PI / 180;
+  return new THREE.Vector3(
+    -r * Math.sin(phi) * Math.cos(theta),
+     r * Math.cos(phi),
+     r * Math.sin(phi) * Math.sin(theta)
+  );
+}
+
+// ══════════════════════════════
+//  DOTS
+// ══════════════════════════════
+const dots = [];
+
+function makeDotVisible(d) {
+  const typeOk = d.suspicious ? showSus : showNormal;
+  d.mesh.visible = typeOk;
+}
+
+function addDot(lat, lon, ip, suspicious, timestamp) {
+  const geo  = new THREE.SphereGeometry(0.013, 9, 9);
+  const mat  = new THREE.MeshBasicMaterial({
+    color: suspicious ? 0xff3355 : 0x00ccff
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(ll2v(lat, lon, RADIUS + 0.025));
+  globeGroup.add(mesh);
+
+  const d = { mesh, born: Date.now(), lat, lon, ip, suspicious, timestamp };
+  dots.push(d);
+  makeDotVisible(d);
+}
+
+function refreshAllVisibility() {
+  dots.forEach(makeDotVisible);
+}
+
+// ══════════════════════════════
+//  MOUSE
+// ══════════════════════════════
+let isDragging = false, movedAfterDown = false;
+let rotX = 0, rotY = 0;
+let prevMouse = { x: 0, y: 0 };
+const raycaster = new THREE.Raycaster();
+const mVec      = new THREE.Vector2();
+
+function ndc(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  return {
+    x:  ((e.clientX - r.left) / r.width)  * 2 - 1,
+    y: -((e.clientY - r.top)  / r.height) * 2 + 1,
+    rx: e.clientX - r.left,
+    ry: e.clientY - r.top,
+  };
+}
+
+renderer.domElement.addEventListener('mousedown', e => {
+  isDragging = true; movedAfterDown = false;
+  prevMouse = { x: e.clientX, y: e.clientY };
+});
+window.addEventListener('mouseup', e => {
+  if (!movedAfterDown) handleClick(e);
+  isDragging = false;
+});
+renderer.domElement.addEventListener('mousemove', e => {
+  if (isDragging) {
+    const dx = e.clientX - prevMouse.x, dy = e.clientY - prevMouse.y;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) movedAfterDown = true;
+    rotY += dx * 0.005;
+    rotX  = Math.max(-Math.PI/2, Math.min(Math.PI/2, rotX + dy * 0.005));
+    prevMouse = { x: e.clientX, y: e.clientY };
+    closePopup();
+  } else {
+    const n = ndc(e);
+    mVec.set(n.x, n.y);
+    raycaster.setFromCamera(mVec, camera);
+    const vis = dots.filter(d => d.mesh.visible).map(d => d.mesh);
+    renderer.domElement.style.cursor = raycaster.intersectObjects(vis).length ? 'pointer' : 'grab';
+  }
+});
+
+// ── Popup ──
+const popup = document.getElementById('popup');
+let selDot = null;
+
+function closePopup() { popup.style.display = 'none'; selDot = null; }
+
+function handleClick(e) {
+  const n   = ndc(e);
+  mVec.set(n.x, n.y);
+  raycaster.setFromCamera(mVec, camera);
+  const visDots   = dots.filter(d => d.mesh.visible);
+  const visMeshes = visDots.map(d => d.mesh);
+  const hits      = raycaster.intersectObjects(visMeshes);
+
+  if (!hits.length) { closePopup(); return; }
+
+  const d   = visDots[visMeshes.indexOf(hits[0].object)];
+  selDot    = d;
+  const col = d.suspicious ? '#ff3355' : '#00ccff';
+  const ts  = new Date((d.timestamp || 0) * 1000).toUTCString();
+
+  document.getElementById('popup-ip').textContent = d.ip;
+  document.getElementById('popup-ip').style.color = col;
+  document.getElementById('popup-body').innerHTML =
+    `📍 <b>Lat:</b> ${d.lat.toFixed(4)}<br>
+     📍 <b>Lon:</b> ${d.lon.toFixed(4)}<br>
+     🕒 <b>Time:</b> ${ts}
+     <div class="popup-status" style="background:${d.suspicious?'#3b0f1a':'#0a2233'};color:${col}">
+       ${d.suspicious ? '⚠️ SUSPICIOUS' : '✅ NORMAL'}
+     </div>`;
+
+  popup.style.left    = (n.rx + 14) + 'px';
+  popup.style.top     = (n.ry + 14) + 'px';
+  popup.style.display = 'block';
+}
+
+// ══════════════════════════════
+//  UI CONTROLS
+// ══════════════════════════════
+document.getElementById('evap-toggle').addEventListener('change', function() {
+  evapOn = this.checked;
+  document.getElementById('evap-hint').textContent = evapOn
+    ? 'On — only packets from the last 10s are visible'
+    : 'Off — all packets are visible';
+
+  if (!evapOn) {
+    // Restore all dots — show everything again (respecting filters)
+    dots.forEach(d => {
+      d.mesh.material.transparent = false;
+      d.mesh.material.opacity = 1.0;
+      d.mesh.material.needsUpdate = true;
+      d.mesh.visible = d.suspicious ? showSus : showNormal;
+    });
+  }
+});
+
+function toggleFilter(type) {
+  const isNormal = type === 'normal';
+  if (isNormal) showNormal = !showNormal;
+  else          showSus    = !showSus;
+
+  const el  = document.getElementById('filter-' + (isNormal ? 'normal' : 'sus'));
+  const val = isNormal ? showNormal : showSus;
+  el.classList.toggle('on',  val);
+  el.classList.toggle('off', !val);
+
+  refreshAllVisibility();
+  if (selDot && !selDot.mesh.visible) closePopup();
+}
+
+// ══════════════════════════════
+//  RENDER LOOP
+// ══════════════════════════════
+function animate() {
+  requestAnimationFrame(animate);
+  globeGroup.rotation.x = rotX;
+  globeGroup.rotation.y = rotY;
+
+  if (evapOn) {
+    const now = Date.now();
+    dots.forEach(d => {
+      const age = now - d.born;
+      const typeVisible = d.suspicious ? showSus : showNormal;
+
+      if (age >= EVAP_TOTAL) {
+        // Expired — hide but keep in array
+        d.mesh.visible = false;
+      } else if (age >= EVAP_FADE_AFTER) {
+        // Fading phase
+        const frac = (age - EVAP_FADE_AFTER) / (EVAP_TOTAL - EVAP_FADE_AFTER);
+        d.mesh.visible = typeVisible;
+        d.mesh.material.transparent = true;
+        d.mesh.material.opacity = 1.0 - frac;
+        d.mesh.material.needsUpdate = true;
+      } else {
+        // Bright phase
+        d.mesh.visible = typeVisible;
+        d.mesh.material.transparent = false;
+        d.mesh.material.opacity = 1.0;
+        d.mesh.material.needsUpdate = true;
+      }
+    });
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = W() / H();
+  camera.updateProjectionMatrix();
+  renderer.setSize(W(), H());
+});
+
+// ══════════════════════════════
+//  CHART
+// ══════════════════════════════
+const chartCanvas = document.getElementById('chart-canvas');
+const ctx = chartCanvas.getContext('2d');
+
+function drawChart(tl) {
+  const cw = chartCanvas.offsetWidth, ch = chartCanvas.offsetHeight;
+  chartCanvas.width = cw; chartCanvas.height = ch;
+  ctx.clearRect(0, 0, cw, ch);
+  if (!tl || !tl.length) return;
+  const mx = Math.max(...tl.map(t => t.count), 1);
+  const bw = Math.max(1, cw / tl.length - 1);
+  tl.forEach((t, i) => {
+    const h = (t.count / mx) * (ch - 4);
+    ctx.fillStyle = '#1e3a5f';
+    ctx.fillRect(i*(bw+1), ch-h, bw, h);
+  });
+  ctx.beginPath(); ctx.strokeStyle = '#89b4fa'; ctx.lineWidth = 1.5;
+  tl.forEach((t, i) => {
+    const x = i*(bw+1)+bw/2, y = ch-(t.count/mx)*(ch-4);
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.stroke();
+}
+
+// ══════════════════════════════
+//  POLLING
+// ══════════════════════════════
+let lastTs = 0;
+const logEl = document.getElementById('packet-log');
+
+async function fetchPackets() {
+  try {
+    const data = await fetch(`/packets?since=${lastTs}`).then(r => r.json());
+    document.getElementById('conn-status').textContent = 'Live';
+    data.forEach(p => {
+      addDot(p.lat, p.lon, p.ip, p.suspicious, p.timestamp);
+      lastTs = Math.max(lastTs, p.timestamp);
+      const li = document.createElement('li');
+      li.innerHTML = `<span class="badge ${p.suspicious?'sus':'ok'}">${p.suspicious?'SUS':'OK'}</span><span>${p.ip}</span>`;
+      logEl.prepend(li);
+      while (logEl.children.length > 60) logEl.lastChild.remove();
+    });
+  } catch { document.getElementById('conn-status').textContent = 'Disconnected'; }
+}
+
+async function fetchStats() {
+  try {
+    const data = await fetch('/stats').then(r => r.json());
+    document.getElementById('total-count').textContent = data.total;
+    document.getElementById('sus-count').textContent   = data.suspicious;
+    if (data.top_locations.length) {
+      document.getElementById('top-list').innerHTML = data.top_locations
+        .map(l => `<li><span>${l.loc}</span><span class="loc-count">${l.count}</span></li>`)
+        .join('');
+    }
+    drawChart(data.timeline);
+  } catch {}
+}
+
+setInterval(fetchPackets, 1000);
+setInterval(fetchStats, 2000);
+fetchPackets(); fetchStats();
+</script>
+</body>
+</html>

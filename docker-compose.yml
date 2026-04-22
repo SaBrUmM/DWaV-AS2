@@ -1,0 +1,29 @@
+version: "3.9"
+
+services:
+  flask:
+    build: ./flask_server
+    ports:
+      - "5000:5000"
+    networks:
+      - traffic_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  sender:
+    build: ./sender
+    environment:
+      - FLASK_URL=http://flask:5000/packet
+      - CSV_FILE=ip_addresses.csv
+    depends_on:
+      flask:
+        condition: service_healthy
+    networks:
+      - traffic_net
+
+networks:
+  traffic_net:
+    driver: bridge
